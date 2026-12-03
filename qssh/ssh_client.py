@@ -1,0 +1,129 @@
+"""Quantum-safe SSH client (master SAE).
+
+    python -m qssh.ssh_client [command]     (configured by environment variables, see README)
+
+1. policy.choose_kex() asks KME-A for its status and decides what to offer in KEXINIT.
+2. Handshake. If QKD was negotiated but the key could not be used (e.g. KME-B refused it),
+   the client reconnects once offering only mlkem768x25519-sha256, so the session is still
+   quantum-safe. It never retries with a classical method.
+3. The server's host key is checked against a pinned known_hosts entry before authenticating.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import socket
+import sys
+from dataclasses import dataclass
+
+import paramiko
+
+from . import register
+from .etsi014 import MasterSAE
+from .kex_qkd import NAME as QKD
+from .kex_qkd import QKDConfig
+from .policy import MLKEM, Decision, choose_kex
+from .ssh_server import kex_name
+
+log = logging.getLogger("qssh.client")
+register()
+
+
+class HostKeyMismatch(paramiko.SSHException):
+    pass
+
+
+@dataclass
+class Connection:
+    transport: paramiko.Transport
+    kex: str
+    decision: Decision
+    retried: bool
+
+    def run(self, command: str, timeout: float = 10) -> str:
+        chan = self.transport.open_session(timeout=timeout)
+        chan.settimeout(timeout)
+        chan.exec_command(command)
+        out = b""
+        while True:
+            data = chan.recv(4096)
+            if not data:
+                break
+            out += data
+        chan.close()
+        return out.decode().strip()
+
+    def close(self):
+        self.transport.close()
+
+
+def _handshake(host, port, kex, cfg, known_host_key, user, password, timeout):
+    sock = socket.create_connection((host, port), timeout=timeout)
+    t = paramiko.Transport(sock)
+    t.qkd_config = cfg
+    t.get_security_options().kex = kex
+    try:
+        t.start_client(timeout=timeout)
+        server_key = t.get_remote_server_key()
+        if known_host_key is not None and (server_key.get_name(), server_key.asbytes()) != \
+                (known_host_key.get_name(), known_host_key.asbytes()):
+            raise HostKeyMismatch("server host key does not match known_hosts")
+        t.auth_password(user, password)
+        return t
+    except BaseException:
+        t.close()
+        raise
+
+
+def connect(host: str, port: int, user: str, password: str, master: MasterSAE | None, master_sae_id: str,
+            slave_sae_id: str, known_host_key: paramiko.PKey | None, theta: int = 2,
+            status_timeout_s: float = 1.0, timeout: float = 15) -> Connection:
+    decision = choose_kex(master, slave_sae_id, theta, status_timeout_s)
+    cfg = QKDConfig(master_sae_id, slave_sae_id, master=master)
+    log.info("[client] Offering key exchange: %s (%s)", ", ".join(decision.kex), decision.reason)
+    try:
+        t = _handshake(host, port, decision.kex, cfg, known_host_key, user, password, timeout)
+        retried = False
+    except HostKeyMismatch:
+        raise
+    except (paramiko.SSHException, EOFError, OSError) as e:
+        if QKD not in decision.kex:
+            raise
+        log.warning("[client] QKD handshake failed (%s) -> retrying with %s only", e, MLKEM)
+        t = _handshake(host, port, (MLKEM,), cfg, known_host_key, user, password, timeout)
+        retried = True
+    name = kex_name(t)
+    log.info("[client] Key Exchange Negotiated: %s", name)
+    return Connection(t, name, decision, retried)
+
+
+def load_known_host(path: str, host: str, port: int) -> paramiko.PKey | None:
+    hk = paramiko.HostKeys(path)
+    entry = hk.lookup(f"[{host}]:{port}") or hk.lookup(host)
+    return next(iter(entry.values())) if entry else None
+
+
+def main():  # pragma: no cover - container entry point
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    host, port = os.environ.get("SSH_HOST", "ssh-server"), int(os.environ.get("SSH_PORT", "2222"))
+    pki = os.environ.get("PKI_DIR", "/pki")
+    master = MasterSAE(os.environ.get("KME_A_URL", "http://kme-a:8080"), os.environ.get("MASTER_SAE_ID", "client-sae"))
+    known = load_known_host(f"{pki}/known_hosts", host, port)
+    if known is None:
+        sys.exit("host key for the server is not in known_hosts")
+    c = connect(host, port, os.environ.get("SSH_USER", "alice"), os.environ.get("SSH_PASSWORD", "quantum"), master,
+                os.environ.get("MASTER_SAE_ID", "client-sae"), os.environ.get("SLAVE_SAE_ID", "server-sae"), known,
+                theta=int(os.environ.get("QKD_MIN_AVAILABLE_KEYS", "2")))
+    server_view = c.run("kex")
+    print(c.run(" ".join(sys.argv[1:]) or "echo hello from a quantum-safe SSH session"))
+    if server_view == c.kex:
+        log.info("[client] %s SSH Session Verification OK (both sides report %s)",
+                 "QKD" if c.kex == QKD else "PQC", c.kex)
+    else:
+        log.error("[client] verification FAILED: client %s, server %s", c.kex, server_view)
+        sys.exit(1)
+    c.close()
+
+
+if __name__ == "__main__":
+    main()

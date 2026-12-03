@@ -1,0 +1,65 @@
+# Quantum-safe SSH testbed: 6 services on the bridge network qkd-net.
+#   redis      emulated quantum channel / key storage
+#   qkd-link   emulated QKD link: 1 new 256-bit key every 5 s, pool of 10
+#   kme-a      ETSI GS QKD 014 KME next to the SSH client (master SAE)
+#   kme-b      ETSI GS QKD 014 KME next to the SSH server (slave SAE), X.509 challenge-response
+#   ssh-server quantum-safe SSH server (slave SAE)
+#   client     quantum-safe SSH client (master SAE); run on demand
+x-common: &common
+  build: { context: .., dockerfile: docker/Dockerfile }
+  image: quantum-safe-ssh:latest
+  networks: [qkd-net]
+  environment: &env
+    REDIS_URL: redis://redis:6379/0
+    MASTER_SAE_ID: client-sae
+    SLAVE_SAE_ID: server-sae
+    KME_POOL_SIZE: "10"
+    PKI_DIR: /pki
+  volumes: ["./pki:/pki:ro"]
+
+services:
+  redis:
+    image: redis:7-alpine
+    networks: [qkd-net]
+
+  qkd-link:
+    <<: *common
+    command: ["python", "-m", "qssh.qkd_link"]
+    environment: { <<: *env, KEY_INTERVAL_S: "5" }
+    depends_on: [redis]
+
+  kme-a:
+    <<: *common
+    command: ["python", "-m", "qssh.kme.app"]
+    environment: { <<: *env, KME_ROLE: "A" }
+    depends_on: [redis]
+
+  kme-b:
+    <<: *common
+    command: ["python", "-m", "qssh.kme.app"]
+    environment: { <<: *env, KME_ROLE: "B", CA_CERT: /pki/ca.crt }
+    depends_on: [redis]
+
+  ssh-server:
+    <<: *common
+    command: ["python", "-m", "qssh.ssh_server"]
+    environment: { <<: *env, KME_B_URL: "http://kme-b:8080", SSH_USER: alice, SSH_PASSWORD: quantum }
+    ports: ["2222:2222"]
+    depends_on: [kme-b]
+
+  client:
+    <<: *common
+    profiles: [client]
+    command: ["python", "-m", "qssh.ssh_client"]
+    environment:
+      <<: *env
+      KME_A_URL: "http://kme-a:8080"
+      SSH_HOST: ssh-server
+      SSH_USER: alice
+      SSH_PASSWORD: quantum
+      QKD_MIN_AVAILABLE_KEYS: "2"
+    depends_on: [ssh-server, kme-a]
+
+networks:
+  qkd-net:
+    driver: bridge
