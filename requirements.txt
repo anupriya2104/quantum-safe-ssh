@@ -3,3 +3,4 @@ cryptography>=48
 flask>=3.0
 redis>=5.0
 requests>=2.31
+fakeredis>=2.20

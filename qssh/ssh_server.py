@@ -76,6 +76,7 @@ class QSSHServer:
         self._sock: socket.socket | None = None
         self.port: int | None = None
         self.sessions: list[str] = []  # negotiated kex per session, for tests and logs
+        self.stats: list[dict] = []     # per session: kex and server-side KME time (benchmark)
 
     def handle(self, conn: socket.socket) -> None:
         t = paramiko.Transport(conn)
@@ -83,7 +84,8 @@ class QSSHServer:
         t.add_server_key(self.host_key)
         t.get_security_options().kex = self.kex
         try:
-            t.start_server(server=_Iface(self.user, self.password, t))
+            t.start_server(server=_Iface(self.user, self.password, t))   # returns after the key exchange
+            self.stats.append({"kex": kex_name(t), **getattr(t, "qkd_timing", {})})
             channels = []  # keep references: paramiko closes a Channel when it is garbage-collected
             first = t.accept(timeout=20)
             if first is not None:
@@ -123,10 +125,15 @@ class QSSHServer:
 
 
 def main():  # pragma: no cover - container entry point
+    from .tls import client_session
+
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     pki = os.environ.get("PKI_DIR", "/pki")
-    slave = SlaveSAE(os.environ.get("KME_B_URL", "http://kme-b:8080"), os.environ.get("SLAVE_SAE_ID", "server-sae"),
-                     open(f"{pki}/server-sae.crt", "rb").read(), open(f"{pki}/server-sae.key", "rb").read())
+    tls = os.environ.get("KME_TLS", "0") == "1"
+    http = client_session(f"{pki}/server-sae.crt", f"{pki}/server-sae.key", f"{pki}/ca.crt") if tls else None
+    slave = SlaveSAE(os.environ.get("KME_B_URL", "https://kme-b:8443" if tls else "http://kme-b:8080"),
+                     os.environ.get("SLAVE_SAE_ID", "server-sae"), open(f"{pki}/server-sae.crt", "rb").read(),
+                     open(f"{pki}/server-sae.key", "rb").read(), session=http)
     QSSHServer(f"{pki}/ssh_host_ed25519_key", slave, os.environ.get("MASTER_SAE_ID", "client-sae"),
                os.environ.get("SLAVE_SAE_ID", "server-sae"), os.environ.get("SSH_USER", "alice"),
                os.environ.get("SSH_PASSWORD", "quantum")).serve(port=int(os.environ.get("SSH_PORT", "2222")))

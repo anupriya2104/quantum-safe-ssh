@@ -5,7 +5,8 @@
 Writes:
   ca.crt / ca.key                 testbed certificate authority (trusted by the KMEs)
   server-sae.crt / .key           slave SAE identity, used to answer KME-B's challenge
-  client-sae.crt / .key           master SAE identity (kept for the planned mutual-TLS phase)
+  client-sae.crt / .key           master SAE identity (mutual TLS to KME-A)
+  kme-a/b/y.crt / .key            KME TLS identities (HTTPS server + client for KME-to-KME calls)
   ssh_host_ed25519_key(.pub)      SSH server host key
   known_hosts                     the client's pinned copy of the host key
 """
@@ -40,14 +41,29 @@ def make_ca(days: int = 365):
             .public_key(key.public_key()).serial_number(x509.random_serial_number())
             .not_valid_before(now - dt.timedelta(minutes=5)).not_valid_after(now + dt.timedelta(days=days))
             .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.KeyUsage(digital_signature=False, content_commitment=False, key_encipherment=False,
+                                         data_encipherment=False, key_agreement=False, key_cert_sign=True,
+                                         crl_sign=True, encipher_only=False, decipher_only=False), critical=True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
             .sign(key, hashes.SHA256()))
     return key, cert
 
 
-def issue(ca_key, ca_cert, cn: str, days: int = 365, not_before: dt.datetime | None = None):
+def issue(ca_key, ca_cert, cn: str, days: int = 365, not_before: dt.datetime | None = None,
+          dns: tuple[str, ...] = ()):
+    """Leaf certificate (RSA-2048). `dns` adds subjectAltName entries so it can serve TLS."""
+    import ipaddress
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     nb = not_before or dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)
-    cert = (x509.CertificateBuilder().subject_name(_name(cn)).issuer_name(ca_cert.subject)
+    b = x509.CertificateBuilder().subject_name(_name(cn)).issuer_name(ca_cert.subject)
+    if dns:
+        names = [x509.DNSName(d) for d in dns] + [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+        b = b.add_extension(x509.SubjectAlternativeName(names), critical=False)
+    from cryptography.x509.oid import ExtendedKeyUsageOID as EKU
+    b = b.add_extension(x509.ExtendedKeyUsage([EKU.CLIENT_AUTH] + ([EKU.SERVER_AUTH] if dns else [])), critical=False)
+    b = (b.add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_cert.public_key()), critical=False))
+    cert = (b
             .public_key(key.public_key()).serial_number(x509.random_serial_number())
             .not_valid_before(nb).not_valid_after(nb + dt.timedelta(days=days))
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
@@ -57,6 +73,8 @@ def issue(ca_key, ca_cert, cn: str, days: int = 365, not_before: dt.datetime | N
             .sign(ca_key, hashes.SHA256()))
     return key, cert
 
+
+KME_NAMES = ("kme-a", "kme-b", "kme-y")  # TLS server identities (also TLS clients between KMEs)
 
 PSS = padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH)
 
@@ -72,8 +90,10 @@ def build(out: Path) -> None:
     ca_key, ca_cert = make_ca()
     _write_key(out / "ca.key", ca_key)
     (out / "ca.crt").write_bytes(ca_cert.public_bytes(PEM))
-    for cn in ("server-sae", "client-sae"):
-        k, c = issue(ca_key, ca_cert, cn)
+    leaves = {"server-sae": (), "client-sae": ()}
+    leaves.update({k: (k, "localhost") for k in KME_NAMES})
+    for cn, dns in leaves.items():
+        k, c = issue(ca_key, ca_cert, cn, dns=dns)
         _write_key(out / f"{cn}.key", k)
         (out / f"{cn}.crt").write_bytes(c.public_bytes(PEM))
     host = paramiko.Ed25519Key.generate() if hasattr(paramiko.Ed25519Key, "generate") else None

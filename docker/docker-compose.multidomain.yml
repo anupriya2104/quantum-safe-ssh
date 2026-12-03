@@ -1,0 +1,34 @@
+# Multi-domain overlay (ETSI GS QKD 020). The client is in QKD domain X, the server in domain Y.
+#   kme-a    domain X; at the trusted node with kme-y. Hands each key to kme-y with
+#            POST /kmapi/v1/ext_keys and releases it to the client only after the ack "relayed".
+#   kme-y    domain Y's interworking KME. Relays the key to kme-b over their QKD link
+#            (one-time pad + MAC, using link keys) and acknowledges to kme-a.
+#   qkd-link now emulates the QKD link kme-y <-> kme-b (domain Y).
+# Usage: docker compose -f docker-compose.yml -f docker-compose.multidomain.yml up --build
+services:
+  qkd-link:
+    environment:
+      MASTER_SAE_ID: kme-y
+      SLAVE_SAE_ID: kme-b
+      KME_POOL_SIZE: "20"
+
+  kme-a:
+    environment:
+      RELAY_URL: "https://kme-y:8443"
+      ACK_URL: "https://kme-a:8443/kmapi/v1/ext_keys/ack"
+    depends_on: [redis, kme-y]
+
+  kme-y:
+    image: quantum-safe-ssh:latest
+    networks: [qkd-net]
+    command: ["python", "-m", "qssh.kme.app"]
+    volumes: ["./pki:/pki:ro"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      MASTER_SAE_ID: client-sae
+      SLAVE_SAE_ID: server-sae
+      PKI_DIR: /pki
+      KME_TLS: "1"
+      KME_ROLE: "Y"
+      PEER_URL: "https://kme-b:8443"
+    depends_on: [redis, kme-b]

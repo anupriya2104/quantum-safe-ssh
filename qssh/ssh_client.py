@@ -14,6 +14,7 @@ import logging
 import os
 import socket
 import sys
+import time
 from dataclasses import dataclass
 
 import paramiko
@@ -39,6 +40,7 @@ class Connection:
     kex: str
     decision: Decision
     retried: bool
+    timings: dict
 
     def run(self, command: str, timeout: float = 10) -> str:
         chan = self.transport.open_session(timeout=timeout)
@@ -77,8 +79,14 @@ def _handshake(host, port, kex, cfg, known_host_key, user, password, timeout):
 
 def connect(host: str, port: int, user: str, password: str, master: MasterSAE | None, master_sae_id: str,
             slave_sae_id: str, known_host_key: paramiko.PKey | None, theta: int = 2,
-            status_timeout_s: float = 1.0, timeout: float = 15) -> Connection:
-    decision = choose_kex(master, slave_sae_id, theta, status_timeout_s)
+            status_timeout_s: float = 1.0, timeout: float = 15,
+            kex_override: tuple[str, ...] | None = None) -> Connection:
+    """`kex_override` bypasses the policy. Only the benchmark uses it, to measure a classical
+    baseline; normal use never offers anything but the quantum-safe methods."""
+    t0 = time.perf_counter()
+    decision = (Decision(kex_override, "override (benchmark)") if kex_override
+                else choose_kex(master, slave_sae_id, theta, status_timeout_s))
+    t_policy = time.perf_counter()
     cfg = QKDConfig(master_sae_id, slave_sae_id, master=master)
     log.info("[client] Offering key exchange: %s (%s)", ", ".join(decision.kex), decision.reason)
     try:
@@ -92,9 +100,12 @@ def connect(host: str, port: int, user: str, password: str, master: MasterSAE | 
         log.warning("[client] QKD handshake failed (%s) -> retrying with %s only", e, MLKEM)
         t = _handshake(host, port, (MLKEM,), cfg, known_host_key, user, password, timeout)
         retried = True
+    t_end = time.perf_counter()
     name = kex_name(t)
     log.info("[client] Key Exchange Negotiated: %s", name)
-    return Connection(t, name, decision, retried)
+    timings = {"policy_ms": (t_policy - t0) * 1000, "connect_ms": (t_end - t_policy) * 1000,
+               "total_ms": (t_end - t0) * 1000, **getattr(t, "qkd_timing", {})}
+    return Connection(t, name, decision, retried, timings)
 
 
 def load_known_host(path: str, host: str, port: int) -> paramiko.PKey | None:
@@ -107,7 +118,11 @@ def main():  # pragma: no cover - container entry point
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     host, port = os.environ.get("SSH_HOST", "ssh-server"), int(os.environ.get("SSH_PORT", "2222"))
     pki = os.environ.get("PKI_DIR", "/pki")
-    master = MasterSAE(os.environ.get("KME_A_URL", "http://kme-a:8080"), os.environ.get("MASTER_SAE_ID", "client-sae"))
+    from .tls import client_session
+    tls = os.environ.get("KME_TLS", "0") == "1"
+    http = client_session(f"{pki}/client-sae.crt", f"{pki}/client-sae.key", f"{pki}/ca.crt") if tls else None
+    master = MasterSAE(os.environ.get("KME_A_URL", "https://kme-a:8443" if tls else "http://kme-a:8080"),
+                       os.environ.get("MASTER_SAE_ID", "client-sae"), session=http)
     known = load_known_host(f"{pki}/known_hosts", host, port)
     if known is None:
         sys.exit("host key for the server is not in known_hosts")

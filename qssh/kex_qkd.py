@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from dataclasses import dataclass
 
 from paramiko.common import byte_chr
@@ -75,6 +76,7 @@ class KexQKD:
         if self.transport.server_mode:
             self.transport._expect_packet(_MSG_KEX_QKD_INIT)
             return
+        t0 = time.perf_counter()
         try:
             k = self.cfg.master.get_key(self.cfg.slave_sae_id, KEY_BITS)
         except (KMEError, OSError) as e:
@@ -82,6 +84,7 @@ class KexQKD:
         if len(k.key) * 8 != KEY_BITS:
             raise SSHException("KME-A returned a key of the wrong size")
         self.key_id, self.K = k.key_id, k.key
+        self.transport.qkd_timing = {"kme_ms": (time.perf_counter() - t0) * 1000}
         log.info("[client] Sending SSH_MSG_KEX_QKD_INIT (key_ID=%s)", k.key_id)
         m = Message()
         m.add_byte(c_MSG_KEX_QKD_INIT)
@@ -114,12 +117,14 @@ class KexQKD:
             raise SSHException("malformed key_ID")
         if not (8 <= len(kid) <= 64):
             raise SSHException("malformed key_ID")
+        t0 = time.perf_counter()
         try:
             k = self.cfg.slave.get_key(self.cfg.master_sae_id, kid)
         except (KMEError, OSError) as e:
             raise QKDKeyUnavailable(f"KME-B refused key {kid[:8]}...: {e}") from e
         if len(k.key) * 8 != KEY_BITS:
             raise SSHException("KME-B returned a key of the wrong size")
+        self.transport.qkd_timing = {"kme_ms": (time.perf_counter() - t0) * 1000}
         log.info("[server] Retrieved & verified quantum key (%d bits)", KEY_BITS)
         t = self.transport
         K_S = t.get_server_key().asbytes()

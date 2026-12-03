@@ -42,7 +42,18 @@ def add_key(r, link: str, size_bits: int = 256, ttl_s: int | None = None) -> str
 
 
 def stored_count(r, link: str) -> int:
-    return int(r.llen(_queue(link)))
+    """Keys KME-A can still deliver. Ids whose key expired are pruned, so status is accurate."""
+    ids = [i.decode() if isinstance(i, bytes) else i for i in r.lrange(_queue(link), 0, -1)]
+    if not ids:
+        return 0
+    p = r.pipeline()
+    for i in ids:
+        p.exists(_a(link, i))
+    alive = p.execute()
+    dead = [i for i, ok in zip(ids, alive) if not ok]
+    for i in dead:
+        r.lrem(_queue(link), 0, i)
+    return len(ids) - len(dead)
 
 
 def fill(r, link: str, max_keys: int, size_bits: int = 256) -> int:
@@ -72,3 +83,13 @@ def take_for_slave(r, link: str, kid: str) -> str | None:
     if val is None:
         return None
     return val.decode() if isinstance(val, bytes) else val
+
+
+def put_for_slave(r, link: str, kid: str, key_b64: str, ttl_s: int | None = 300) -> None:
+    """KME-B: store a key that arrived by relay (multi-domain) so dec_keys can release it."""
+    r.set(_b(link, kid), key_b64, ex=ttl_s)
+
+
+def delete_for_slave(r, link: str, kids: list[str]) -> int:
+    """KME-B: void keys (GS QKD 020 ext_keys/void). Returns how many were present."""
+    return int(sum(r.delete(_b(link, k)) for k in kids))

@@ -1,10 +1,12 @@
-# Quantum-safe SSH testbed: 6 services on the bridge network qkd-net.
+# Quantum-safe SSH testbed (Phase 2): every SAE<->KME and KME<->KME call is HTTPS with
+# mutual TLS 1.3. Services on the bridge network qkd-net:
 #   redis      emulated quantum channel / key storage
-#   qkd-link   emulated QKD link: 1 new 256-bit key every 5 s, pool of 10
+#   qkd-link   emulated QKD link KME-A <-> KME-B: 1 new 256-bit key every 5 s, pool of 10
 #   kme-a      ETSI GS QKD 014 KME next to the SSH client (master SAE)
 #   kme-b      ETSI GS QKD 014 KME next to the SSH server (slave SAE), X.509 challenge-response
 #   ssh-server quantum-safe SSH server (slave SAE)
 #   client     quantum-safe SSH client (master SAE); run on demand
+# Multi-domain (ETSI GS QKD 020) variant: add -f docker-compose.multidomain.yml
 x-common: &common
   build: { context: .., dockerfile: docker/Dockerfile }
   image: quantum-safe-ssh:latest
@@ -15,6 +17,7 @@ x-common: &common
     SLAVE_SAE_ID: server-sae
     KME_POOL_SIZE: "10"
     PKI_DIR: /pki
+    KME_TLS: "1"
   volumes: ["./pki:/pki:ro"]
 
 services:
@@ -37,13 +40,13 @@ services:
   kme-b:
     <<: *common
     command: ["python", "-m", "qssh.kme.app"]
-    environment: { <<: *env, KME_ROLE: "B", CA_CERT: /pki/ca.crt }
+    environment: { <<: *env, KME_ROLE: "B" }
     depends_on: [redis]
 
   ssh-server:
     <<: *common
     command: ["python", "-m", "qssh.ssh_server"]
-    environment: { <<: *env, KME_B_URL: "http://kme-b:8080", SSH_USER: alice, SSH_PASSWORD: quantum }
+    environment: { <<: *env, KME_B_URL: "https://kme-b:8443", SSH_USER: alice, SSH_PASSWORD: quantum }
     ports: ["2222:2222"]
     depends_on: [kme-b]
 
@@ -53,7 +56,7 @@ services:
     command: ["python", "-m", "qssh.ssh_client"]
     environment:
       <<: *env
-      KME_A_URL: "http://kme-a:8080"
+      KME_A_URL: "https://kme-a:8443"
       SSH_HOST: ssh-server
       SSH_USER: alice
       SSH_PASSWORD: quantum
