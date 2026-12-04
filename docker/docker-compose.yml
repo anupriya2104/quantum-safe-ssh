@@ -1,4 +1,4 @@
-# Quantum-safe SSH testbed (Phase 2): every SAE<->KME and KME<->KME call is HTTPS with
+# Quantum-safe SSH testbed (Phases 2-3): every SAE<->KME and KME<->KME call is HTTPS with
 # mutual TLS 1.3. Services on the bridge network qkd-net:
 #   redis      emulated quantum channel / key storage
 #   qkd-link   emulated QKD link KME-A <-> KME-B: 1 new 256-bit key every 5 s, pool of 10

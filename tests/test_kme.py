@@ -102,3 +102,13 @@ def test_storage_fifo_and_link_generator():
     assert storage.take_for_slave(r, LINK, first) is None  # one-time
     run_link(r, M, S, interval_s=0, pool=4, max_iter=10)
     assert storage.stored_count(r, LINK) == 4             # generator stops at the pool size
+
+
+def test_kme_b_table_7_3_missing_fields_and_unknown_key(kmes, pki):
+    """Report Table 7.3: no challenge-response fields -> 401; unknown key ID -> 400."""
+    _, a, b = kmes
+    kid = a.post(f"/api/v1/keys/{S}/enc_keys", json={}).get_json()["keys"][0]["key_ID"]
+    bare = b.post(f"/api/v1/keys/{M}/dec_keys", json={"key_IDs": [{"key_ID": kid}]})
+    assert bare.status_code == 401
+    assert _fetch(b, "00000000-0000-0000-0000-000000000000", *pki["srv"]).status_code == 400
+    assert _fetch(b, kid, *pki["srv"]).status_code == 200    # the real key is still intact

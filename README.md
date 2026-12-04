@@ -8,11 +8,14 @@ SSH sessions start with a classical key exchange (ECDH / X25519 / DH). Shor's al
 
 This project adds a new SSH key exchange, **`qkd-etsi014-sha256`**, whose shared secret is a **QKD key delivered through ETSI GS QKD 014**. When QKD keys are unavailable, the client falls back to the post-quantum hybrid **`mlkem768x25519-sha256`** (ML-KEM-768 + X25519). It **never falls back to classical** key exchange.
 
-**Phase 1** covers the new key exchange, the ETSI GS QKD 014 KMEs, the fallback and the Docker testbed. **Phase 2** adds:
-- mutual TLS 1.3 for every KME connection
-- ETSI GS QKD 020 multi-domain key relay
-- a failure-scenario suite
-- a handshake performance analysis
+The project has four phases:
+
+| Phase | Content | Where |
+|---|---|---|
+| 1. Problem and literature | Quantum threat to SSH, PQC and QKD, ETSI GS QKD 014/020, research gaps G1–G4 | Phase 1–2 report, Chapters 1–4 |
+| 2. Architecture and integration | `qkd-etsi014-sha256` in Paramiko, SAE–KME communication (ETSI 014), X.509 challenge–response, policy fallback to ML-KEM, Docker testbed | [Architecture](#architecture) |
+| 3. Secure and multi-domain key delivery | Mutual TLS 1.3 on every KME connection; ETSI GS QKD 020 key relay between two QKD networks | [Phase 3](#phase-3-mutual-tls-and-multi-domain-key-delivery) |
+| 4. Testing and performance analysis | Failure scenarios; QKD vs ML-KEM vs classical handshake benchmark | [Phase 4](#phase-4-failure-scenarios-and-performance-analysis) |
 
 | Condition | Negotiated key exchange | Session |
 |---|---|---|
@@ -47,15 +50,17 @@ This project adds a new SSH key exchange, **`qkd-etsi014-sha256`**, whose shared
 ```
 client                                         server
 KME-A enc_keys → (key_ID, K)
-SSH_MSG_KEX_QKD_INIT (30)  string key_ID   ──▶
-                                               KME-B challenge + dec_keys(key_ID) → K
-                                               H = SHA-256(V_C‖V_S‖I_C‖I_S‖K_S‖key_ID‖K)
-                     ◀──  SSH_MSG_KEX_QKD_REPLY (31)  string K_S, string sig_hostkey(H)
+SSH_MSG_KEX_QKD_INIT (30)  string key_ID, string master_SAE_ID, string slave_SAE_ID ──▶
+                                               check SAE IDs; KME-B challenge + dec_keys(key_ID) → K
+                                               N_S = 32 random bytes
+                                               H = SHA-256(V_C‖V_S‖I_C‖I_S‖K_S‖key_ID‖N_S‖K)
+         ◀──  SSH_MSG_KEX_QKD_REPLY (31)  string K_S, string N_S, string sig_hostkey(H)
 verify host-key signature over H
 ```
 
 - **K is the QKD key**, encoded as an SSH string (the same way the ML-KEM hybrid encodes K). The session keys are derived from K and H as in RFC 4253 §7.2.
 - **Downgrade protection.** Both KEXINIT messages (I_C, I_S) are inside H, and H is signed by the host key. Stripping `qkd-etsi014-sha256` from the offer therefore breaks the signature.
+- **Server nonce N_S** makes H unique even if a key_ID were ever repeated (report Eq. 5.1, Remark 5.3.1).
 - **Rekeying** runs the exchange again and takes a fresh QKD key (tested).
 
 ### Crypto-agile selection (`qssh/policy.py`)
@@ -65,7 +70,24 @@ Before KEXINIT, the client asks KME-A for `status` (1 s timeout):
 - **Otherwise** it offers only `mlkem768x25519-sha256`.
 - **Classical methods are never offered**, and the server accepts only these two.
 
-## Phase 2
+### Configuration only (requirement R5)
+
+An application enables QKD by passing a `QKDConfig`. It can come from code, a JSON file or `QKD_*` environment variables:
+
+```python
+from qssh.kex_qkd import QKDConfig
+from qssh.ssh_client import connect_with_config, load_known_host
+
+cfg = QKDConfig.load("qkd.json")          # or QKDConfig.from_env(), or QKDConfig(...)
+c = connect_with_config("server", 2222, "alice", "quantum", cfg,
+                        load_known_host("pki/known_hosts", "server", 2222))
+print(c.kex, c.run("echo hi"))
+```
+
+- **Master SAE ID** defaults to the SSH user name.
+- **Slave SAE ID** is resolved in this order: the `slave_sae_id` argument, then a `prompt` function (for example `input`), then the configuration.
+
+## Phase 3: Mutual TLS and multi-domain key delivery
 
 ### Mutual TLS 1.3 between SAEs and KMEs (`qssh/tls.py`)
 
@@ -75,7 +97,7 @@ Each KME identifies the caller by the certificate's common name:
 
 | Endpoint | Accepted caller |
 |---|---|
-| KME-A `status` / `enc_keys` | `client-sae` only. This fixes Phase 1's gap where anyone could draw keys. |
+| KME-A `status` / `enc_keys` | `client-sae` only. This closes the gap noted in the Phase 1–2 report, where KME-A did not authenticate the client SAE. |
 | KME-B `challenge` / `dec_keys` | `server-sae` only. The X.509 challenge–response is kept on top. |
 | KME-Y `ext_keys` / `void` | `kme-a` only |
 | KME-B relay endpoints | `kme-y` only |
@@ -99,7 +121,7 @@ The client's QKD network (domain X) and the server's (domain Y) meet at a truste
 4. KME-Y moves the key across domain Y's QKD link to KME-B. It uses two fresh link keys: one as a **one-time pad** (C = K ⊕ L) and one to authenticate C with a MAC. KME-B checks the MAC, recovers K and stores it under the same `key_id`.
 5. KME-Y calls KME-A's `ext_keys/ack` with `ack_status: "relayed"`, or `"failed"`.
 6. **KME-A releases the key to the client only after `relayed`.** On `failed` or a timeout, it calls `ext_keys/void` and returns 503, and the client reconnects with ML-KEM.
-7. The server fetches the key from KME-B exactly as in Phase 1, so the SSH side does not change at all.
+7. The server fetches the key from KME-B exactly as in Phase 2, so the SSH side does not change at all.
 
 Also implemented:
 - `GET /kmapi/versions`
@@ -111,7 +133,9 @@ Two parts are this project's own, outside GS QKD 020:
 - **The hop from KME-Y to KME-B** (`/relay/v1/*`). The standard leaves movement inside a QKD network to each network.
 - **`GET /kmapi/v1/relay_status`.** KME-A uses it to report a meaningful `stored_key_count` in multi-domain mode.
 
-### Failure scenarios (`tests/test_phase2.py`)
+## Phase 4: Failure scenarios and performance analysis
+
+### Failure scenarios (`tests/test_phase3_4.py`)
 
 | Scenario | Expected and tested behaviour |
 |---|---|
@@ -166,14 +190,15 @@ How to read it:
 | `qssh/testbed.py` | The whole system inside one Python process (used by the tests, demo and benchmark) |
 | `qssh/demo.py`, `qssh/bench.py` | No-Docker demo; handshake performance analysis |
 | `docker/` | Dockerfile, the Compose testbed, and the multi-domain overlay |
-| `tests/` | 34 tests: real SSH handshakes, the KME APIs, mutual TLS, GS QKD 020 and the failure scenarios |
+| `docs/REPORT_UPDATES.md` | What to change in the report so it matches the code, and material for the Phase 3–4 report |
+| `tests/` | 42 tests: real SSH handshakes, the KME APIs, mutual TLS, GS QKD 020 and the failure scenarios |
 
 ## Run it
 
 ### Tests and the no-Docker demo
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q            # 34 tests
+python -m pytest -q            # 42 tests
 python -m qssh.demo            # QKD session, two fallbacks and a multi-domain session, with live logs
 python -m qssh.bench           # performance analysis -> results/
 ```
@@ -211,6 +236,10 @@ docker compose -f docker-compose.yml -f docker-compose.multidomain.yml run --rm 
 | KMEs refuse clients without a certificate, from another CA, with the wrong identity, or using TLS 1.2 | `test_mtls_*`, `test_tls12_is_refused` |
 | Multi-domain relay uses exactly two link keys; the relayed key is used once | `test_multidomain_relay_session_uses_two_link_keys` |
 | GS QKD 020 API: validation, sync mode, void, problem+json, caller authentication | `test_gs_qkd_020_api` |
+| Both sides hash the same 32-byte N_S, and N_S differs per session (Eq. 5.1) | `test_server_nonce_is_in_the_exchange_hash` |
+| The server rejects an INIT whose SAE IDs are not its QKD link (Table 5.2) | `test_init_with_wrong_sae_ids_is_rejected` |
+| Report Table 7.3: missing challenge fields → 401, unknown key ID → 400 | `test_kme_b_table_7_3_missing_fields_and_unknown_key` |
+| QKDConfig JSON/env round trip and slave SAE ID resolution (Table 7.1) | `tests/test_report_spec.py` |
 
 ## Limitations (testbed, not production)
 

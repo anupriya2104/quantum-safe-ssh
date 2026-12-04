@@ -5,7 +5,7 @@
 Scenarios (all in-process on localhost, same machine, same SSH server code):
   classical          curve25519-sha256 only (baseline, not quantum-safe; benchmark only)
   mlkem              mlkem768x25519-sha256 (KME status check over HTTP decides "no QKD")
-  qkd-http           qkd-etsi014-sha256, single domain, KMEs over plain HTTP (Phase 1)
+  qkd-http           qkd-etsi014-sha256, single domain, KMEs over plain HTTP (Phase 2 set-up)
   qkd-mtls           qkd-etsi014-sha256, single domain, KMEs over HTTPS + mutual TLS 1.3
   qkd-multidomain    qkd-etsi014-sha256, key relayed between domains with ETSI GS QKD 020
 

@@ -1,7 +1,7 @@
 """In-process testbed: fakeredis + KMEs on real HTTP(S) ports + the SSH server. No Docker needed.
 Used by the tests, the benchmark (qssh.bench) and the no-Docker demo (qssh.demo).
 
-    start(tmp)                        single domain, plain HTTP (Phase 1)
+    start(tmp)                        single domain, plain HTTP (Phase 2 set-up)
     start(tmp, mtls=True)             single domain, HTTPS + mutual TLS 1.3
     start(tmp, multidomain=True)      client in domain X, server in domain Y, GS QKD 020 relay
                                       through KME-Y (always with mutual TLS)

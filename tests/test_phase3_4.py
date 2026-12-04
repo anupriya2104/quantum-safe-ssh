@@ -1,4 +1,4 @@
-"""Phase 2: mutual TLS, ETSI GS QKD 020 multi-domain relay, and failure scenarios."""
+"""Phase 3 (mutual TLS, ETSI GS QKD 020 multi-domain relay) and Phase 4 (failure scenarios)."""
 import base64
 import ssl
 import threading

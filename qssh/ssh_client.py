@@ -15,7 +15,8 @@ import os
 import socket
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Callable
 
 import paramiko
 
@@ -106,6 +107,28 @@ def connect(host: str, port: int, user: str, password: str, master: MasterSAE | 
     timings = {"policy_ms": (t_policy - t0) * 1000, "connect_ms": (t_end - t_policy) * 1000,
                "total_ms": (t_end - t0) * 1000, **getattr(t, "qkd_timing", {})}
     return Connection(t, name, decision, retried, timings)
+
+
+def resolve_slave_sae_id(explicit: str | None, prompt: Callable[[], str] | None,
+                         default: str | None) -> str:
+    """Target SAE: the explicit argument, else the prompt function (e.g. `input`), else the
+    configuration (report section 6.2)."""
+    for source in (explicit, prompt() if prompt and not explicit else None, default):
+        if source and source.strip():
+            return source.strip()
+    raise ValueError("no slave SAE ID: pass slave_sae_id, a prompt function or set it in the QKD config")
+
+
+def connect_with_config(host: str, port: int, user: str, password: str, qkd_config: QKDConfig,
+                        known_host_key: paramiko.PKey | None, slave_sae_id: str | None = None,
+                        prompt: Callable[[], str] | None = None, timeout: float = 15) -> Connection:
+    """Drop-in entry point (requirement R5): an application only passes a QKDConfig.
+    The master SAE ID defaults to the SSH user name, as in the report."""
+    cfg = replace(qkd_config, master_sae_id=qkd_config.master_sae_id or user,
+                  slave_sae_id=resolve_slave_sae_id(slave_sae_id, prompt, qkd_config.slave_sae_id))
+    master = cfg.build_master() if cfg.kme_url or cfg.master else None
+    return connect(host, port, user, password, master, cfg.master_sae_id, cfg.slave_sae_id, known_host_key,
+                   theta=cfg.theta, status_timeout_s=cfg.status_timeout_s, timeout=timeout)
 
 
 def load_known_host(path: str, host: str, port: int) -> paramiko.PKey | None:
