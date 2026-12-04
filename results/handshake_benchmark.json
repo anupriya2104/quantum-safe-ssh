@@ -1,0 +1,230 @@
+{
+  "meta": {
+    "runs": 100,
+    "machine": "Intel64 Family 6 Model 140 Stepping 2, GenuineIntel",
+    "platform": "Windows-11-10.0.22631-SP0",
+    "python": "3.12.3"
+  },
+  "results": {
+    "classical": {
+      "policy_ms": {
+        "median": 0.01,
+        "mean": 0.01,
+        "p90": 0.01,
+        "min": 0.0,
+        "n": 100
+      },
+      "connect_ms": {
+        "median": 11.36,
+        "mean": 13.65,
+        "p90": 23.82,
+        "min": 6.02,
+        "n": 100
+      },
+      "total_ms": {
+        "median": 11.37,
+        "mean": 13.66,
+        "p90": 23.83,
+        "min": 6.02,
+        "n": 100
+      },
+      "kme_client": {
+        "median": 0.0,
+        "mean": 0.0,
+        "p90": 0.0,
+        "min": 0.0,
+        "n": 100
+      },
+      "kme_server": {
+        "median": 0.0,
+        "mean": 0.0,
+        "p90": 0.0,
+        "min": 0.0,
+        "n": 100
+      },
+      "bytes": {
+        "median": 2400.0,
+        "mean": 2400.0,
+        "p90": 2400,
+        "min": 2400,
+        "n": 100
+      }
+    },
+    "mlkem": {
+      "policy_ms": {
+        "median": 8.43,
+        "mean": 11.31,
+        "p90": 20.64,
+        "min": 4.78,
+        "n": 100
+      },
+      "connect_ms": {
+        "median": 14.41,
+        "mean": 15.35,
+        "p90": 23.05,
+        "min": 6.69,
+        "n": 100
+      },
+      "total_ms": {
+        "median": 24.17,
+        "mean": 26.66,
+        "p90": 41.79,
+        "min": 12.08,
+        "n": 100
+      },
+      "kme_client": {
+        "median": 0.0,
+        "mean": 0.0,
+        "p90": 0.0,
+        "min": 0.0,
+        "n": 100
+      },
+      "kme_server": {
+        "median": 0.0,
+        "mean": 0.0,
+        "p90": 0.0,
+        "min": 0.0,
+        "n": 100
+      },
+      "bytes": {
+        "median": 4672.0,
+        "mean": 4672.0,
+        "p90": 4672,
+        "min": 4672,
+        "n": 100
+      }
+    },
+    "qkd-http": {
+      "policy_ms": {
+        "median": 8.98,
+        "mean": 11.79,
+        "p90": 19.3,
+        "min": 5.21,
+        "n": 100
+      },
+      "connect_ms": {
+        "median": 49.84,
+        "mean": 50.68,
+        "p90": 69.65,
+        "min": 29.17,
+        "n": 100
+      },
+      "total_ms": {
+        "median": 59.69,
+        "mean": 62.48,
+        "p90": 85.49,
+        "min": 34.69,
+        "n": 100
+      },
+      "kme_client": {
+        "median": 9.28,
+        "mean": 12.01,
+        "p90": 18.4,
+        "min": 4.38,
+        "n": 100
+      },
+      "kme_server": {
+        "median": 22.82,
+        "mean": 23.76,
+        "p90": 31.85,
+        "min": 12.52,
+        "n": 100
+      },
+      "bytes": {
+        "median": 2384.0,
+        "mean": 2384.0,
+        "p90": 2384,
+        "min": 2384,
+        "n": 100
+      }
+    },
+    "qkd-mtls": {
+      "policy_ms": {
+        "median": 25.45,
+        "mean": 27.24,
+        "p90": 35.84,
+        "min": 17.04,
+        "n": 100
+      },
+      "connect_ms": {
+        "median": 69.0,
+        "mean": 75.57,
+        "p90": 114.75,
+        "min": 46.18,
+        "n": 100
+      },
+      "total_ms": {
+        "median": 94.53,
+        "mean": 102.82,
+        "p90": 149.94,
+        "min": 63.76,
+        "n": 100
+      },
+      "kme_client": {
+        "median": 19.99,
+        "mean": 24.12,
+        "p90": 38.75,
+        "min": 12.73,
+        "n": 100
+      },
+      "kme_server": {
+        "median": 38.14,
+        "mean": 43.19,
+        "p90": 70.42,
+        "min": 26.8,
+        "n": 100
+      },
+      "bytes": {
+        "median": 2384.0,
+        "mean": 2384.0,
+        "p90": 2384,
+        "min": 2384,
+        "n": 100
+      }
+    },
+    "qkd-multidomain": {
+      "policy_ms": {
+        "median": 45.82,
+        "mean": 50.2,
+        "p90": 68.19,
+        "min": 31.85,
+        "n": 100
+      },
+      "connect_ms": {
+        "median": 130.77,
+        "mean": 140.51,
+        "p90": 184.88,
+        "min": 99.08,
+        "n": 100
+      },
+      "total_ms": {
+        "median": 175.4,
+        "mean": 190.71,
+        "p90": 253.61,
+        "min": 133.85,
+        "n": 100
+      },
+      "kme_client": {
+        "median": 86.09,
+        "mean": 92.03,
+        "p90": 117.77,
+        "min": 64.02,
+        "n": 100
+      },
+      "kme_server": {
+        "median": 32.97,
+        "mean": 39.64,
+        "p90": 62.11,
+        "min": 25.83,
+        "n": 100
+      },
+      "bytes": {
+        "median": 2384.0,
+        "mean": 2384.0,
+        "p90": 2384,
+        "min": 2384,
+        "n": 100
+      }
+    }
+  }
+}
