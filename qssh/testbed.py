@@ -39,6 +39,7 @@ class _Srv(threading.Thread):
 
     def stop(self):
         self.s.shutdown()
+        self.s.server_close()   # release the port: on Windows a shut-down but open socket makes clients hang
 
 
 @dataclass
@@ -80,6 +81,7 @@ def _ctx(pki, name, mtls):
 def start(tmp: Path, pool: int = 10, server_kex=None, slave=None, mtls: bool = False,
           multidomain: bool = False, relay_pool: int = 20, ack_timeout_s: float = 3.0) -> Testbed:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)   # no per-request access log
     build(tmp)
     mtls = mtls or multidomain
     fake = fakeredis.FakeServer()

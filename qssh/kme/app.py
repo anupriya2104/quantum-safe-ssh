@@ -83,8 +83,10 @@ def create_app(role: str, r, master_sae: str, slave_sae: str, ca_cert_pem: bytes
         if not remote:
             return storage.stored_count(r, link)
         try:  # capacity of the relay path (extension endpoint on KME-Y, not part of GS QKD 020)
+            # shorter than the client's 1 s status timeout, so an unreachable KME-Y is reported
+            # as "0 keys" instead of making KME-A itself look unreachable
             j = relay_http.get(f"{relay_url}/kmapi/v1/relay_status", params={"target_sae_id": slave_sae},
-                               timeout=1).json()
+                               timeout=0.5).json()
             return min(int(j.get("available", 0)), max_keys)
         except Exception:  # noqa: BLE001 - unreachable relay means no QKD keys
             return 0
